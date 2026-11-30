@@ -13,12 +13,14 @@ from ff_iii_luciferin.api.validators import (
     map_account,
     validate_response_about,
     validate_response_account_array,
+    validate_response_account_balance,
     validate_response_category_array,
     validate_response_single_account,
     validate_response_single_tx,
     validate_response_transaction_array,
 )
 from ff_iii_luciferin.domain.models import (
+    AccountBalance,
     SimplifiedAccount,
     SimplifiedCategory,
     SimplifiedTx,
@@ -295,6 +297,26 @@ class FireflyClient:
                 return accounts
             params["page"] += 1
 
+    async def get_account_balance(
+        self, account_id: int, *, on_date: date
+    ) -> AccountBalance:
+        """Fetch the end-of-day balance of one account.
+
+        Args:
+            account_id: Firefly III account ID.
+            on_date: Calendar date for the balance.
+
+        Returns:
+            Signed balance in the currency and calendar date reported by Firefly III.
+
+        Raises:
+            FireflyAPIError: The request fails, balance data is invalid or
+                missing, or the response is for a different account or day.
+        """
+        url = f"{self.base_url}/api/v1/accounts/{account_id}"
+        response = await self._request("get", url, params={"date": on_date.isoformat()})
+        return validate_response_account_balance(response, account_id, on_date)
+
     async def create_account(
         self,
         *,
@@ -369,8 +391,9 @@ class FireflyClient:
 
         Args:
             transaction_id: Firefly III transaction group ID.
-            update: Fields to change on the split, including account IDs.
-                Firefly III validates account types against the transaction type.
+            update: Fields to change on the split, including its type and account
+                IDs. Firefly III validates account types against the requested
+                transaction type.
             apply_rules: Run Firefly III rules after the update.
             fire_webhooks: Trigger Firefly III webhooks after the update.
 
@@ -378,7 +401,8 @@ class FireflyClient:
             The mapped transaction returned by Firefly III after the update.
 
         Raises:
-            ValueError: No update field was supplied.
+            ValueError: No update field was supplied, or the type changes
+                without both account IDs.
             FireflyAPIError: The request or validation fails, or the returned
                 transaction cannot be mapped.
         """
@@ -398,6 +422,8 @@ class FireflyClient:
             split_update["source_id"] = str(update.source_id)
         if update.destination_id is not None:
             split_update["destination_id"] = str(update.destination_id)
+        if update.type is not None:
+            split_update["type"] = update.type.value
         if not split_update:
             raise ValueError("Transaction update payload is empty.")
         current = await self.get_transaction(transaction_id)
@@ -405,6 +431,12 @@ class FireflyClient:
             raise FireflyAPIError(
                 f"Transaction {transaction_id} has no valid journal ID; update aborted"
             )
+        if (
+            update.type is not None
+            and update.type != current.type
+            and (update.source_id is None or update.destination_id is None)
+        ):
+            raise ValueError("Changing transaction type requires both account IDs.")
         split_update["transaction_journal_id"] = str(current.transaction_journal_id)
         payload = {
             "apply_rules": apply_rules,

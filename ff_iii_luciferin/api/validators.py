@@ -1,10 +1,17 @@
 from dataclasses import dataclass
+from datetime import date, datetime, time
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from pydantic import StrictBool, StrictStr, TypeAdapter, ValidationError
 
 from ff_iii_luciferin.api.errors import FireflyAPIError
-from ff_iii_luciferin.domain.models import SimplifiedAccount, SimplifiedTx, SystemInfo
+from ff_iii_luciferin.domain.models import (
+    AccountBalance,
+    SimplifiedAccount,
+    SimplifiedTx,
+    SystemInfo,
+)
 from ff_iii_luciferin.mappers.transaction_mapper import map_transaction
 from ff_iii_luciferin.openapi.openapi_client.models.category_array import (
     CategoryArray,
@@ -134,4 +141,60 @@ def map_account(account: _AccountRead) -> SimplifiedAccount:
         iban=attributes.iban or None,
         account_number=attributes.account_number or None,
         active=attributes.active,
+    )
+
+
+@dataclass(slots=True)
+class _AccountBalanceAttributes:
+    currency_code: StrictStr
+    current_balance_date: StrictStr
+    current_balance: StrictStr | None = None
+
+
+@dataclass(slots=True)
+class _AccountBalanceResource:
+    id: StrictStr
+    attributes: _AccountBalanceAttributes
+
+
+@dataclass(slots=True)
+class _AccountBalanceResponse:
+    data: _AccountBalanceResource
+
+
+_ACCOUNT_BALANCE_ADAPTER = TypeAdapter(_AccountBalanceResponse)
+
+
+def validate_response_account_balance(
+    response: Any, account_id: int, on_date: date
+) -> AccountBalance:
+    try:
+        data = _ACCOUNT_BALANCE_ADAPTER.validate_python(response).data
+        returned_id = int(data.id)
+        attributes = data.attributes
+        reported_at = datetime.fromisoformat(attributes.current_balance_date)
+        amount = (
+            Decimal(attributes.current_balance)
+            if attributes.current_balance is not None
+            else None
+        )
+    except (ValidationError, ValueError, InvalidOperation) as exc:
+        raise FireflyAPIError("Invalid response schema for account balance") from exc
+    currency_code = attributes.currency_code.strip()
+    if amount is None:
+        raise FireflyAPIError("Missing account balance in Firefly III response")
+    if not amount.is_finite() or not currency_code or reported_at.utcoffset() is None:
+        raise FireflyAPIError("Invalid response schema for account balance")
+    if returned_id != account_id:
+        raise FireflyAPIError("Balance is for a different account")
+    as_of = reported_at.date()
+    if as_of != on_date:
+        raise FireflyAPIError("Balance is for a different date")
+    if reported_at.time().replace(microsecond=0) != time(23, 59, 59):
+        raise FireflyAPIError("Balance is not for the end of the day")
+    return AccountBalance(
+        account_id=returned_id,
+        amount=amount,
+        currency_code=currency_code,
+        as_of=as_of,
     )

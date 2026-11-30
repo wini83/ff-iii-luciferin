@@ -12,6 +12,7 @@ import httpx
 import pytest
 
 from ff_iii_luciferin.api import (
+    AccountBalance,
     FireflyAPIError,
     FireflyClient,
     SimplifiedAccount,
@@ -95,6 +96,93 @@ def _account_payload(account_id: str, **attributes: Any) -> dict[str, Any]:
             **attributes,
         },
     }
+
+
+@pytest.mark.parametrize(
+    ("amount", "timestamp", "currency_code"),
+    [
+        ("0.00", "2026-10-31T23:59:59-04:00", "PLN"),
+        ("-123.456789012345", "2026-10-31T23:59:59.999999+01:00", " PLN "),
+    ],
+)
+@patch(
+    "ff_iii_luciferin.api.client.httpx.AsyncClient.request",
+    new_callable=AsyncMock,
+)
+def test_get_account_balance(
+    mock_request: MagicMock, amount: str, timestamp: str, currency_code: str
+) -> None:
+    on_date = date(2026, 10, 31)
+    mock_request.return_value = MockResponse(
+        {
+            "data": _account_payload(
+                "12",
+                current_balance=amount,
+                currency_code=currency_code,
+                current_balance_date=timestamp,
+                pc_current_balance="42.00",
+                primary_currency_code="EUR",
+            )
+        }
+    )
+
+    async def run() -> AccountBalance:
+        client = FireflyClient(BASE_URL, TOKEN)
+        try:
+            return await client.get_account_balance(12, on_date=on_date)
+        finally:
+            await client.close()
+
+    assert asyncio.run(run()) == AccountBalance(12, Decimal(amount), "PLN", on_date)
+    mock_request.assert_awaited_once_with(
+        "get", f"{BASE_URL}/api/v1/accounts/12", params={"date": "2026-10-31"}
+    )
+
+
+@pytest.mark.parametrize(
+    ("returned_id", "overrides", "error"),
+    [
+        ("12", {"current_balance": None}, "Missing account balance"),
+        ("12", {"current_balance": "invalid"}, "response schema"),
+        ("12", {"current_balance": "NaN"}, "response schema"),
+        ("12", {"current_balance": "Infinity"}, "response schema"),
+        ("12", {"currency_code": None}, "response schema"),
+        ("12", {"currency_code": " "}, "response schema"),
+        ("12", {"current_balance_date": None}, "response schema"),
+        ("12", {"current_balance_date": "invalid"}, "response schema"),
+        ("12", {"current_balance_date": "2026-10-31T23:59:59"}, "response schema"),
+        ("12", {"current_balance_date": "2026-10-30T23:59:59Z"}, "different date"),
+        ("12", {"current_balance_date": "2026-10-31T12:00:00+01:00"}, "end of the day"),
+        ("13", {}, "different account"),
+        ("abc", {}, "response schema"),
+    ],
+)
+@patch(
+    "ff_iii_luciferin.api.client.httpx.AsyncClient.request",
+    new_callable=AsyncMock,
+)
+def test_get_account_balance_rejects_invalid_response(
+    mock_request: MagicMock, returned_id: str, overrides: dict[str, Any], error: str
+) -> None:
+    attributes = {
+        "current_balance": "0",
+        "currency_code": "PLN",
+        "current_balance_date": "2026-10-31T23:59:59Z",
+        **overrides,
+    }
+    mock_request.return_value = MockResponse(
+        {"data": _account_payload(returned_id, **attributes)}
+    )
+
+    async def run() -> None:
+        client = FireflyClient(BASE_URL, TOKEN)
+        try:
+            await client.get_account_balance(12, on_date=date(2026, 10, 31))
+        finally:
+            await client.close()
+
+    with pytest.raises(FireflyAPIError, match=error):
+        asyncio.run(run())
 
 
 @patch(
@@ -534,6 +622,11 @@ def test_get_transaction_invalid_dto_raises(mock_request: MagicMock) -> None:
         (TransactionUpdate(reconciled=False), {"reconciled": False}),
         (TransactionUpdate(source_id=17), {"source_id": "17"}),
         (TransactionUpdate(destination_id=29), {"destination_id": "29"}),
+        (TransactionUpdate(type=TxType.WITHDRAWAL), {"type": "withdrawal"}),
+        (
+            TransactionUpdate(type=TxType.TRANSFER, source_id=17, destination_id=29),
+            {"type": "transfer", "source_id": "17", "destination_id": "29"},
+        ),
     ],
 )
 @patch(
@@ -545,13 +638,16 @@ def test_update_transaction_fields(
     update: TransactionUpdate,
     expected_patch: dict[str, Any],
 ) -> None:
-    """Test updating single fields on a transaction."""
+    """Test serializing fields and combinations in a single update."""
     updated = _transaction_split_payload(
         "Updated", tags=["processed"], notes="ok", category_name="Utilities"
     )
-    mock_request.return_value = MockResponse(
-        _transaction_single_response("123", updated)
-    )
+    mock_request.side_effect = [
+        MockResponse(_transaction_single_response("123", updated)),
+        MockResponse(
+            _transaction_single_response("123", {**updated, **expected_patch})
+        ),
+    ]
 
     async def run() -> SimplifiedTx:
         client = FireflyClient(BASE_URL, TOKEN)
@@ -562,7 +658,8 @@ def test_update_transaction_fields(
 
     result = asyncio.run(run())
     assert result.id == 123
-    assert result.description == "Updated"
+    assert result.description == (update.description or "Updated")
+    assert result.type == (update.type or TxType.WITHDRAWAL)
     assert mock_request.await_count == 2
     assert mock_request.await_args_list[0] == call(
         "get", f"{BASE_URL}/api/v1/transactions/123"
@@ -572,6 +669,38 @@ def test_update_transaction_fields(
         "fire_webhooks": True,
         "transactions": [{**expected_patch, "transaction_journal_id": "456"}],
     }
+
+
+@pytest.mark.parametrize(
+    "update",
+    [
+        TransactionUpdate(type=TxType.TRANSFER),
+        TransactionUpdate(type=TxType.TRANSFER, source_id=17),
+        TransactionUpdate(type=TxType.TRANSFER, destination_id=29),
+        TransactionUpdate(type=TxType.DEPOSIT),
+    ],
+)
+@patch(
+    "ff_iii_luciferin.api.client.httpx.AsyncClient.request",
+    new_callable=AsyncMock,
+)
+def test_changing_transaction_type_requires_both_account_ids(
+    mock_request: MagicMock, update: TransactionUpdate
+) -> None:
+    mock_request.return_value = MockResponse(
+        _transaction_single_response("123", _transaction_split_payload("Purchase"))
+    )
+
+    async def run() -> None:
+        client = FireflyClient(BASE_URL, TOKEN)
+        try:
+            await client.update_transaction(123, update)
+        finally:
+            await client.close()
+
+    with pytest.raises(ValueError, match="Changing transaction type requires both"):
+        asyncio.run(run())
+    mock_request.assert_awaited_once_with("get", f"{BASE_URL}/api/v1/transactions/123")
 
 
 def test_update_transaction_empty_payload_raises() -> None:
