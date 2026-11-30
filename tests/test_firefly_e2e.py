@@ -1,4 +1,4 @@
-"""Exercise the public client against a disposable Firefly III instance."""
+"""Exercise the public client against a disposable Firefly III instance in UTC."""
 
 import asyncio
 import os

@@ -146,9 +146,9 @@ def map_account(account: _AccountRead) -> SimplifiedAccount:
 
 @dataclass(slots=True)
 class _AccountBalanceAttributes:
-    current_balance: StrictStr
     currency_code: StrictStr
     current_balance_date: StrictStr
+    current_balance: StrictStr | None = None
 
 
 @dataclass(slots=True)
@@ -172,11 +172,17 @@ def validate_response_account_balance(
         data = _ACCOUNT_BALANCE_ADAPTER.validate_python(response).data
         returned_id = int(data.id)
         attributes = data.attributes
-        amount = Decimal(attributes.current_balance)
         reported_at = datetime.fromisoformat(attributes.current_balance_date)
+        amount = (
+            Decimal(attributes.current_balance)
+            if attributes.current_balance is not None
+            else None
+        )
     except (ValidationError, ValueError, InvalidOperation) as exc:
         raise FireflyAPIError("Invalid response schema for account balance") from exc
     currency_code = attributes.currency_code.strip()
+    if amount is None:
+        raise FireflyAPIError("Missing account balance in Firefly III response")
     if not amount.is_finite() or not currency_code or reported_at.utcoffset() is None:
         raise FireflyAPIError("Invalid response schema for account balance")
     if returned_id != account_id:
@@ -186,4 +192,9 @@ def validate_response_account_balance(
         raise FireflyAPIError("Balance is for a different date")
     if reported_at.time().replace(microsecond=0) != time(23, 59, 59):
         raise FireflyAPIError("Balance is not for the end of the day")
-    return AccountBalance(returned_id, amount, currency_code, as_of)
+    return AccountBalance(
+        account_id=returned_id,
+        amount=amount,
+        currency_code=currency_code,
+        as_of=as_of,
+    )

@@ -32,6 +32,7 @@ if ! docker container inspect "$container" >/dev/null 2>&1; then
     -p 127.0.0.1:18080:8080 \
     -v "$volume:/var/www/html/storage/database" \
     -e APP_ENV=testing \
+    -e TZ=UTC \
     -e "APP_KEY=$(cat "$state/app_key")" \
     -e "APP_URL=$url" \
     -e SITE_OWNER=e2e@example.invalid \

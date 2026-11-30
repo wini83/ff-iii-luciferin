@@ -14,7 +14,7 @@ single split; its inherited equality compares date and absolute amount only.
 
 ::: ff_iii_luciferin.domain.models.SimplifiedAccount
 
-::: ff_iii_luciferin.api.AccountBalance
+::: ff_iii_luciferin.domain.models.AccountBalance
 
 ::: ff_iii_luciferin.domain.models.Currency
 
