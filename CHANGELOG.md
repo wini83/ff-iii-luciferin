@@ -1,3 +1,10 @@
+## v1.5.0 (2026-11-30)
+
+### Feat
+
+- **transactions**: support updating transaction type (#105)
+- **accounts**: read historical account balances (#106)
+
 ## v1.4.0 (2026-11-25)
 
 ### Feat
