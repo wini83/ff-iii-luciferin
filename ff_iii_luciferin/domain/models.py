@@ -149,6 +149,23 @@ class SimplifiedAccount:
     active: bool | None = None
 
 
+@dataclass(slots=True, frozen=True)
+class AccountBalance:
+    """A Firefly III account balance at the end of a calendar day.
+
+    Attributes:
+        account_id: Firefly III account ID.
+        amount: Signed balance in the currency reported by Firefly III.
+        currency_code: Currency code paired with the balance.
+        as_of: Balance date in the time zone reported by Firefly III.
+    """
+
+    account_id: int
+    amount: Decimal
+    currency_code: str
+    as_of: date
+
+
 @dataclass(eq=False)
 class SimplifiedTx(SimplifiedItem):
     """Mapped single-split Firefly III transaction.

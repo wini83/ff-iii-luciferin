@@ -58,6 +58,21 @@ IBAN, account number and active status where available. To create a payer,
 pass `account_type="revenue"`. Use the created account's `id` to update a
 transaction.
 
+## Read a historical account balance
+
+Use an account ID from `fetch_accounts()` and a calendar date:
+
+```python
+from datetime import date
+
+balance = await client.get_account_balance(account_id=12, on_date=date(2026, 10, 31))
+print(balance.as_of, balance.amount, balance.currency_code)
+```
+
+The amount is a `Decimal` in the currency reported by Firefly III. The method
+raises `FireflyAPIError` if the balance is unavailable or the response does
+not represent the end of the requested day.
+
 ## Update an existing transaction
 
 The following code **changes** the transaction with ID `123` in Firefly III:
