@@ -96,6 +96,23 @@ The update examples assume `client` was created and will be closed as in the
 first example. HTTP, timeout, response parsing, and mapping errors are raised
 as `FireflyAPIError`; HTTP errors expose a `status_code` attribute.
 
+## Convert a transaction to a transfer
+
+To change the type, provide both account IDs in the same update. For a
+transfer, use two existing asset accounts, in source-to-destination order.
+
+```python
+from ff_iii_luciferin.api import TransactionUpdate
+from ff_iii_luciferin.domain.models import TxType
+
+transfer = await client.update_transaction(
+    123,
+    TransactionUpdate(type=TxType.TRANSFER, source_id=12, destination_id=34),
+    apply_rules=False,
+    fire_webhooks=False,
+)
+```
+
 ## Local Firefly III demo
 
 To experiment without changing your own ledger, run the repository's Docker

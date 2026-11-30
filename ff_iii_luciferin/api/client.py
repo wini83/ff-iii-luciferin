@@ -379,7 +379,8 @@ class FireflyClient:
             The mapped transaction returned by Firefly III after the update.
 
         Raises:
-            ValueError: No update field was supplied.
+            ValueError: No update field was supplied, or the type changes
+                without both account IDs.
             FireflyAPIError: The request or validation fails, or the returned
                 transaction cannot be mapped.
         """
@@ -408,6 +409,12 @@ class FireflyClient:
             raise FireflyAPIError(
                 f"Transaction {transaction_id} has no valid journal ID; update aborted"
             )
+        if (
+            update.type is not None
+            and update.type != current.type
+            and (update.source_id is None or update.destination_id is None)
+        ):
+            raise ValueError("Changing transaction type requires both account IDs.")
         split_update["transaction_journal_id"] = str(current.transaction_journal_id)
         payload = {
             "apply_rules": apply_rules,

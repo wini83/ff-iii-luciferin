@@ -19,8 +19,8 @@ class TransactionUpdate:
         reconciled: True to reconcile, False to undo, None to leave unchanged.
         source_id: Firefly III account ID for the source of the transaction.
         destination_id: Firefly III account ID for the destination.
-        type: Replacement transaction type. For a transfer, supply both asset
-            account IDs in the same update.
+        type: Replacement transaction type. Changing the type requires both
+            account IDs in the same update. For a transfer, use asset accounts.
     """
 
     description: str | None = None
