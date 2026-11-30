@@ -9,7 +9,7 @@ from decimal import Decimal
 import httpx
 import pytest
 
-from ff_iii_luciferin.api import FireflyClient
+from ff_iii_luciferin.api import AccountBalance, FireflyClient
 from ff_iii_luciferin.api.transaction_update import TransactionUpdate
 
 pytestmark = pytest.mark.e2e
@@ -41,6 +41,7 @@ def test_live_firefly_client() -> None:
                     "name": "E2E checking",
                     "type": "asset",
                     "account_role": "defaultAsset",
+                    "currency_code": "EUR",
                 },
             )
             assert account_response.is_success, account_response.text
@@ -56,6 +57,7 @@ def test_live_firefly_client() -> None:
                         "transactions": [
                             {
                                 "type": "withdrawal",
+                                "currency_code": "EUR",
                                 "date": "2025-01-15T12:00:00+00:00",
                                 "amount": f"{index + 10}.00",
                                 "description": f"E2E purchase {index}",
@@ -89,6 +91,17 @@ def test_live_firefly_client() -> None:
                 end_date=date(2025, 1, 15),
             )
             assert set(ids) <= {item.id for item in transactions}
+
+            for on_date, amount in (
+                (date(2025, 1, 14), Decimal("0.00")),
+                (date(2025, 1, 15), Decimal("-21.00")),
+            ):
+                balance = await client.get_account_balance(
+                    int(account_id), on_date=on_date
+                )
+                assert balance == AccountBalance(
+                    int(account_id), amount, "EUR", on_date
+                )
 
             updated = await client.update_transaction(
                 ids[0], TransactionUpdate(description="E2E updated", notes="verified")

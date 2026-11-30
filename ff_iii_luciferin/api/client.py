@@ -13,12 +13,14 @@ from ff_iii_luciferin.api.validators import (
     map_account,
     validate_response_about,
     validate_response_account_array,
+    validate_response_account_balance,
     validate_response_category_array,
     validate_response_single_account,
     validate_response_single_tx,
     validate_response_transaction_array,
 )
 from ff_iii_luciferin.domain.models import (
+    AccountBalance,
     SimplifiedAccount,
     SimplifiedCategory,
     SimplifiedTx,
@@ -294,6 +296,26 @@ class FireflyClient:
             elif not (response.get("links") or {}).get("next"):
                 return accounts
             params["page"] += 1
+
+    async def get_account_balance(
+        self, account_id: int, *, on_date: date
+    ) -> AccountBalance:
+        """Fetch the end-of-day balance of one account.
+
+        Args:
+            account_id: Firefly III account ID.
+            on_date: Calendar date for the balance.
+
+        Returns:
+            Signed balance in the currency and calendar date reported by Firefly III.
+
+        Raises:
+            FireflyAPIError: The request fails, balance data is invalid or
+                missing, or the response is for a different account or day.
+        """
+        url = f"{self.base_url}/api/v1/accounts/{account_id}"
+        response = await self._request("get", url, params={"date": on_date.isoformat()})
+        return validate_response_account_balance(response, account_id, on_date)
 
     async def create_account(
         self,

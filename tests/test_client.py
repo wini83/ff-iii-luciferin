@@ -12,6 +12,7 @@ import httpx
 import pytest
 
 from ff_iii_luciferin.api import (
+    AccountBalance,
     FireflyAPIError,
     FireflyClient,
     SimplifiedAccount,
@@ -95,6 +96,81 @@ def _account_payload(account_id: str, **attributes: Any) -> dict[str, Any]:
             **attributes,
         },
     }
+
+
+@pytest.mark.parametrize("amount", ["0.00", "-123.456789012345"])
+@patch(
+    "ff_iii_luciferin.api.client.httpx.AsyncClient.request",
+    new_callable=AsyncMock,
+)
+def test_get_account_balance(mock_request: MagicMock, amount: str) -> None:
+    on_date = date(2026, 10, 31)
+    mock_request.return_value = MockResponse(
+        {
+            "data": _account_payload(
+                "12",
+                current_balance=amount,
+                currency_code="PLN",
+                current_balance_date="2026-10-31T23:59:59-04:00",
+                pc_current_balance="42.00",
+                primary_currency_code="EUR",
+            )
+        }
+    )
+
+    async def run() -> AccountBalance:
+        client = FireflyClient(BASE_URL, TOKEN)
+        try:
+            return await client.get_account_balance(12, on_date=on_date)
+        finally:
+            await client.close()
+
+    assert asyncio.run(run()) == AccountBalance(12, Decimal(amount), "PLN", on_date)
+    mock_request.assert_awaited_once_with(
+        "get", f"{BASE_URL}/api/v1/accounts/12", params={"date": "2026-10-31"}
+    )
+
+
+@pytest.mark.parametrize(
+    ("returned_id", "overrides", "error"),
+    [
+        ("12", {"current_balance": None}, "response schema"),
+        ("12", {"current_balance": "NaN"}, "response schema"),
+        ("12", {"current_balance": "Infinity"}, "response schema"),
+        ("12", {"currency_code": None}, "response schema"),
+        ("12", {"currency_code": " "}, "response schema"),
+        ("12", {"current_balance_date": None}, "response schema"),
+        ("12", {"current_balance_date": "invalid"}, "response schema"),
+        ("12", {"current_balance_date": "2026-10-30T23:59:59Z"}, "different date"),
+        ("13", {}, "different account"),
+    ],
+)
+@patch(
+    "ff_iii_luciferin.api.client.httpx.AsyncClient.request",
+    new_callable=AsyncMock,
+)
+def test_get_account_balance_rejects_invalid_response(
+    mock_request: MagicMock, returned_id: str, overrides: dict[str, Any], error: str
+) -> None:
+    attributes = {
+        "current_balance": "0",
+        "currency_code": "PLN",
+        "current_balance_date": "2026-10-31T23:59:59Z",
+        **overrides,
+    }
+    mock_request.return_value = MockResponse(
+        {"data": _account_payload(returned_id, **attributes)}
+    )
+
+    async def run() -> None:
+        client = FireflyClient(BASE_URL, TOKEN)
+        try:
+            await client.get_account_balance(12, on_date=date(2026, 10, 31))
+        finally:
+            await client.close()
+
+    with pytest.raises(FireflyAPIError, match=error):
+        asyncio.run(run())
 
 
 @patch(
