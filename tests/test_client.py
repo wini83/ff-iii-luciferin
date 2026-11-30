@@ -534,6 +534,10 @@ def test_get_transaction_invalid_dto_raises(mock_request: MagicMock) -> None:
         (TransactionUpdate(reconciled=False), {"reconciled": False}),
         (TransactionUpdate(source_id=17), {"source_id": "17"}),
         (TransactionUpdate(destination_id=29), {"destination_id": "29"}),
+        (
+            TransactionUpdate(type=TxType.TRANSFER, source_id=17, destination_id=29),
+            {"type": "transfer", "source_id": "17", "destination_id": "29"},
+        ),
     ],
 )
 @patch(
@@ -545,7 +549,7 @@ def test_update_transaction_fields(
     update: TransactionUpdate,
     expected_patch: dict[str, Any],
 ) -> None:
-    """Test updating single fields on a transaction."""
+    """Test serializing fields and combinations in a single update."""
     updated = _transaction_split_payload(
         "Updated", tags=["processed"], notes="ok", category_name="Utilities"
     )

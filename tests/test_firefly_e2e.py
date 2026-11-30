@@ -11,6 +11,7 @@ import pytest
 
 from ff_iii_luciferin.api import FireflyClient
 from ff_iii_luciferin.api.transaction_update import TransactionUpdate
+from ff_iii_luciferin.domain.models import TxType
 
 pytestmark = pytest.mark.e2e
 
@@ -69,6 +70,36 @@ def test_live_firefly_client() -> None:
                 assert response.is_success, response.text
                 response.raise_for_status()
                 ids.append(int(response.json()["data"]["id"]))
+
+            savings_response = await setup.post(
+                "/api/v1/accounts",
+                json={
+                    "name": "E2E savings",
+                    "type": "asset",
+                    "account_role": "savingAsset",
+                },
+            )
+            assert savings_response.is_success, savings_response.text
+            savings_id = int(savings_response.json()["data"]["id"])
+
+            deposit_response = await setup.post(
+                "/api/v1/transactions",
+                json={
+                    "apply_rules": False,
+                    "transactions": [
+                        {
+                            "type": "deposit",
+                            "date": "2025-01-15T12:00:00+00:00",
+                            "amount": "12.00",
+                            "description": "E2E incoming payment",
+                            "source_name": "E2E payer",
+                            "destination_id": str(savings_id),
+                        }
+                    ],
+                },
+            )
+            assert deposit_response.is_success, deposit_response.text
+            deposit_id = int(deposit_response.json()["data"]["id"])
 
         client = FireflyClient(base_url, token)
         try:
@@ -135,6 +166,45 @@ def test_live_firefly_client() -> None:
                     actual = asdict(transaction)
                     assert actual.pop("reconciled") is reconciled
                     assert actual == baseline
+            for tx_id, original_type, reconciled in (
+                (ids[0], TxType.WITHDRAWAL, False),
+                (ids[1], TxType.WITHDRAWAL, True),
+                (deposit_id, TxType.DEPOSIT, False),
+            ):
+                if reconciled:
+                    await client.update_transaction(
+                        tx_id,
+                        TransactionUpdate(reconciled=True),
+                        apply_rules=False,
+                        fire_webhooks=False,
+                    )
+                before = await client.get_transaction(tx_id)
+                assert before.type == original_type
+                assert before.reconciled is reconciled
+                converted = await client.update_transaction(
+                    tx_id,
+                    TransactionUpdate(
+                        type=TxType.TRANSFER,
+                        source_id=int(account_id),
+                        destination_id=savings_id,
+                    ),
+                    apply_rules=False,
+                    fire_webhooks=False,
+                )
+                for transfer in (converted, await client.get_transaction(tx_id)):
+                    assert transfer.type == TxType.TRANSFER
+                    assert transfer.source_account is not None
+                    assert transfer.source_account.id == int(account_id)
+                    assert transfer.destination_account is not None
+                    assert transfer.destination_account.id == savings_id
+                    assert transfer.id == before.id
+                    assert (
+                        transfer.transaction_journal_id == before.transaction_journal_id
+                    )
+                    assert transfer.amount == before.amount
+                    assert transfer.currency == before.currency
+                    assert transfer.date == before.date
+                    assert transfer.reconciled is reconciled
         finally:
             await client.close()
 

@@ -369,8 +369,9 @@ class FireflyClient:
 
         Args:
             transaction_id: Firefly III transaction group ID.
-            update: Fields to change on the split, including account IDs.
-                Firefly III validates account types against the transaction type.
+            update: Fields to change on the split, including its type and account
+                IDs. Firefly III validates account types against the requested
+                transaction type.
             apply_rules: Run Firefly III rules after the update.
             fire_webhooks: Trigger Firefly III webhooks after the update.
 
@@ -398,6 +399,8 @@ class FireflyClient:
             split_update["source_id"] = str(update.source_id)
         if update.destination_id is not None:
             split_update["destination_id"] = str(update.destination_id)
+        if update.type is not None:
+            split_update["type"] = update.type.value
         if not split_update:
             raise ValueError("Transaction update payload is empty.")
         current = await self.get_transaction(transaction_id)
