@@ -98,12 +98,20 @@ def _account_payload(account_id: str, **attributes: Any) -> dict[str, Any]:
     }
 
 
-@pytest.mark.parametrize("amount", ["0.00", "-123.456789012345"])
+@pytest.mark.parametrize(
+    ("amount", "timestamp"),
+    [
+        ("0.00", "2026-10-31T23:59:59-04:00"),
+        ("-123.456789012345", "2026-10-31T23:59:59.999999+01:00"),
+    ],
+)
 @patch(
     "ff_iii_luciferin.api.client.httpx.AsyncClient.request",
     new_callable=AsyncMock,
 )
-def test_get_account_balance(mock_request: MagicMock, amount: str) -> None:
+def test_get_account_balance(
+    mock_request: MagicMock, amount: str, timestamp: str
+) -> None:
     on_date = date(2026, 10, 31)
     mock_request.return_value = MockResponse(
         {
@@ -111,7 +119,7 @@ def test_get_account_balance(mock_request: MagicMock, amount: str) -> None:
                 "12",
                 current_balance=amount,
                 currency_code="PLN",
-                current_balance_date="2026-10-31T23:59:59-04:00",
+                current_balance_date=timestamp,
                 pc_current_balance="42.00",
                 primary_currency_code="EUR",
             )
@@ -142,6 +150,7 @@ def test_get_account_balance(mock_request: MagicMock, amount: str) -> None:
         ("12", {"current_balance_date": None}, "response schema"),
         ("12", {"current_balance_date": "invalid"}, "response schema"),
         ("12", {"current_balance_date": "2026-10-30T23:59:59Z"}, "different date"),
+        ("12", {"current_balance_date": "2026-10-31T12:00:00+01:00"}, "end of the day"),
         ("13", {}, "different account"),
     ],
 )

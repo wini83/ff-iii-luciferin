@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -184,4 +184,6 @@ def validate_response_account_balance(
     as_of = reported_at.date()
     if as_of != on_date:
         raise FireflyAPIError("Balance is for a different date")
+    if reported_at.time().replace(microsecond=0) != time(23, 59, 59):
+        raise FireflyAPIError("Balance is not for the end of the day")
     return AccountBalance(returned_id, amount, currency_code, as_of)
