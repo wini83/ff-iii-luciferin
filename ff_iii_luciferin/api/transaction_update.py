@@ -1,5 +1,7 @@
 from dataclasses import dataclass
 
+from ff_iii_luciferin.domain.models import TxType
+
 
 @dataclass
 class TransactionUpdate:
@@ -17,6 +19,8 @@ class TransactionUpdate:
         reconciled: True to reconcile, False to undo, None to leave unchanged.
         source_id: Firefly III account ID for the source of the transaction.
         destination_id: Firefly III account ID for the destination.
+        type: Replacement transaction type. Changing the type requires both
+            account IDs in the same update. For a transfer, use asset accounts.
     """
 
     description: str | None = None
@@ -26,3 +30,4 @@ class TransactionUpdate:
     reconciled: bool | None = None
     source_id: int | None = None
     destination_id: int | None = None
+    type: TxType | None = None

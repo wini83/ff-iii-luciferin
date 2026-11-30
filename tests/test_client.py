@@ -622,6 +622,11 @@ def test_get_transaction_invalid_dto_raises(mock_request: MagicMock) -> None:
         (TransactionUpdate(reconciled=False), {"reconciled": False}),
         (TransactionUpdate(source_id=17), {"source_id": "17"}),
         (TransactionUpdate(destination_id=29), {"destination_id": "29"}),
+        (TransactionUpdate(type=TxType.WITHDRAWAL), {"type": "withdrawal"}),
+        (
+            TransactionUpdate(type=TxType.TRANSFER, source_id=17, destination_id=29),
+            {"type": "transfer", "source_id": "17", "destination_id": "29"},
+        ),
     ],
 )
 @patch(
@@ -633,13 +638,16 @@ def test_update_transaction_fields(
     update: TransactionUpdate,
     expected_patch: dict[str, Any],
 ) -> None:
-    """Test updating single fields on a transaction."""
+    """Test serializing fields and combinations in a single update."""
     updated = _transaction_split_payload(
         "Updated", tags=["processed"], notes="ok", category_name="Utilities"
     )
-    mock_request.return_value = MockResponse(
-        _transaction_single_response("123", updated)
-    )
+    mock_request.side_effect = [
+        MockResponse(_transaction_single_response("123", updated)),
+        MockResponse(
+            _transaction_single_response("123", {**updated, **expected_patch})
+        ),
+    ]
 
     async def run() -> SimplifiedTx:
         client = FireflyClient(BASE_URL, TOKEN)
@@ -650,7 +658,8 @@ def test_update_transaction_fields(
 
     result = asyncio.run(run())
     assert result.id == 123
-    assert result.description == "Updated"
+    assert result.description == (update.description or "Updated")
+    assert result.type == (update.type or TxType.WITHDRAWAL)
     assert mock_request.await_count == 2
     assert mock_request.await_args_list[0] == call(
         "get", f"{BASE_URL}/api/v1/transactions/123"
@@ -660,6 +669,38 @@ def test_update_transaction_fields(
         "fire_webhooks": True,
         "transactions": [{**expected_patch, "transaction_journal_id": "456"}],
     }
+
+
+@pytest.mark.parametrize(
+    "update",
+    [
+        TransactionUpdate(type=TxType.TRANSFER),
+        TransactionUpdate(type=TxType.TRANSFER, source_id=17),
+        TransactionUpdate(type=TxType.TRANSFER, destination_id=29),
+        TransactionUpdate(type=TxType.DEPOSIT),
+    ],
+)
+@patch(
+    "ff_iii_luciferin.api.client.httpx.AsyncClient.request",
+    new_callable=AsyncMock,
+)
+def test_changing_transaction_type_requires_both_account_ids(
+    mock_request: MagicMock, update: TransactionUpdate
+) -> None:
+    mock_request.return_value = MockResponse(
+        _transaction_single_response("123", _transaction_split_payload("Purchase"))
+    )
+
+    async def run() -> None:
+        client = FireflyClient(BASE_URL, TOKEN)
+        try:
+            await client.update_transaction(123, update)
+        finally:
+            await client.close()
+
+    with pytest.raises(ValueError, match="Changing transaction type requires both"):
+        asyncio.run(run())
+    mock_request.assert_awaited_once_with("get", f"{BASE_URL}/api/v1/transactions/123")
 
 
 def test_update_transaction_empty_payload_raises() -> None:
