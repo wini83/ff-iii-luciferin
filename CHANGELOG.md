@@ -1,3 +1,9 @@
+## v1.5.1 (2026-12-02)
+
+### Fix
+
+- **deps**: bump the tooling group with 5 updates (#109)
+
 ## v1.5.0 (2026-11-30)
 
 ### Feat
