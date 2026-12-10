@@ -1,5 +1,6 @@
 import io
 import urllib.error
+import urllib.request
 from email.message import Message
 from unittest.mock import patch
 
@@ -19,7 +20,7 @@ def test_selects_latest_published_stable_spec() -> None:
     def fetch(request: object, timeout: int) -> io.BytesIO:
         url = request.full_url  # type: ignore[attr-defined]
         requested.append(url)
-        if "v6.7.5/" in url:
+        if "6.7.5" in url:
             raise urllib.error.HTTPError(url, 404, "Not Found", Message(), None)
         return io.BytesIO(b"openapi: 3.0.0\n")
 
@@ -30,7 +31,28 @@ def test_selects_latest_published_stable_spec() -> None:
         result = update_openapi.newest_published_spec((6, 6, 6))
 
     assert result == ((6, 7, 4), "firefly-iii-v6.7.4-v1.yaml", b"openapi: 3.0.0\n")
-    assert len(requested) == 3  # Two filenames for 6.7.5, then 6.7.4.
+    assert len(requested) == 5  # Two filenames on each ref for 6.7.5, then 6.7.4.
+
+
+def test_falls_back_to_versioned_spec_on_main() -> None:
+    def fetch(request: urllib.request.Request, timeout: int) -> io.BytesIO:
+        if "/main/dist/firefly-iii-v6.7.5-v1.yaml" in request.full_url:
+            return io.BytesIO(b"openapi: 3.0.0\n")
+        raise urllib.error.HTTPError(
+            request.full_url, 404, "Not Found", Message(), None
+        )
+
+    with (
+        patch.object(
+            update_openapi, "stable_releases", return_value=[((6, 7, 5), "v6.7.5")]
+        ),
+        patch.object(update_openapi.urllib.request, "urlopen", side_effect=fetch),
+    ):
+        assert update_openapi.newest_published_spec((6, 7, 4)) == (
+            (6, 7, 5),
+            "firefly-iii-v6.7.5-v1.yaml",
+            b"openapi: 3.0.0\n",
+        )
 
 
 def test_does_not_treat_access_denied_as_unpublished() -> None:
