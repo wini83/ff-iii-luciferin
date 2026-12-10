@@ -10,7 +10,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from ff_iii_luciferin.api import AccountBalance, FireflyClient
+from ff_iii_luciferin.api import AccountBalance, FireflyClient, TransactionCreate
 from ff_iii_luciferin.api.transaction_update import TransactionUpdate
 from ff_iii_luciferin.domain.models import TxType
 
@@ -125,6 +125,23 @@ def test_live_firefly_client(firefly_credentials: tuple[str, str]) -> None:
             assert payee.type == "expense"
             assert payee.iban == "GB98MIDL07009312345678"
             assert payee in await client.fetch_accounts(account_type="expense", limit=1)
+
+            created = await client.create_transaction(
+                TransactionCreate(
+                    type=TxType.WITHDRAWAL,
+                    date=date(2025, 1, 16),
+                    amount=Decimal("12.34"),
+                    description="E2E created purchase",
+                    source_id=int(account_id),
+                    destination_id=payee.id,
+                    currency_code="EUR",
+                    external_id=f"e2e:{uuid4()}",
+                )
+            )
+            assert created.amount == Decimal("12.34")
+            assert created.destination_account is not None
+            assert created.destination_account.id == payee.id
+            assert asdict(await client.get_transaction(created.id)) == asdict(created)
 
             expected = asdict(updated)
             reassigned = await client.update_transaction(

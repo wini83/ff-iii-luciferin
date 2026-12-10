@@ -2,12 +2,13 @@
 
 import logging
 from collections.abc import AsyncIterator
-from datetime import date
+from datetime import UTC, date, datetime, time
 from typing import Any, Literal
 
 import httpx
 
 from ff_iii_luciferin.api.errors import FireflyAPIError
+from ff_iii_luciferin.api.transaction_create import TransactionCreate
 from ff_iii_luciferin.api.transaction_update import TransactionUpdate
 from ff_iii_luciferin.api.validators import (
     map_account,
@@ -351,6 +352,77 @@ class FireflyClient:
             "post", f"{self.base_url}/api/v1/accounts", json=payload
         )
         return validate_response_single_account(response)
+
+    async def create_transaction(
+        self,
+        transaction: TransactionCreate,
+        *,
+        apply_rules: bool = False,
+        fire_webhooks: bool = False,
+        error_if_duplicate_hash: bool = True,
+    ) -> SimplifiedTx:
+        """Create a single-split transaction and return the stored result.
+
+        Args:
+            transaction: Fields for a withdrawal, deposit, or transfer. Date-only
+                values are sent at midnight UTC. A timezone-aware datetime
+                preserves its time and offset.
+            apply_rules: Run Firefly III rules after creation.
+            fire_webhooks: Trigger Firefly III webhooks after creation.
+            error_if_duplicate_hash: Ask Firefly III to reject a matching
+                transaction hash. This is not an idempotency key.
+
+        Returns:
+            The mapped transaction, including its assigned group ID.
+
+        Raises:
+            ValueError: Required fields are invalid.
+            FireflyAPIError: The request fails or the stored result cannot be
+                mapped. After a timeout, check Firefly before retrying.
+        """
+        if not transaction.amount.is_finite() or transaction.amount <= 0:
+            raise ValueError("Transaction amount must be finite and positive.")
+        if not transaction.description.strip():
+            raise ValueError("Transaction description is required.")
+        if any(
+            type(account_id) is not int or account_id <= 0
+            for account_id in (transaction.source_id, transaction.destination_id)
+        ):
+            raise ValueError("Transaction account IDs must be positive integers.")
+        if transaction.source_id == transaction.destination_id:
+            raise ValueError("Transaction accounts must be different.")
+
+        timestamp = transaction.date
+        if not isinstance(timestamp, datetime):
+            timestamp = datetime.combine(timestamp, time.min, tzinfo=UTC)
+        if timestamp.utcoffset() is None:
+            raise ValueError("Transaction datetime must include a timezone.")
+
+        split: dict[str, Any] = {
+            "type": transaction.type.value,
+            "date": timestamp.isoformat(),
+            "amount": format(transaction.amount, "f"),
+            "description": transaction.description,
+            "source_id": str(transaction.source_id),
+            "destination_id": str(transaction.destination_id),
+        }
+        for field in ("currency_code", "notes", "tags", "external_id"):
+            if (value := getattr(transaction, field)) is not None:
+                split[field] = value
+        if transaction.category_id is not None:
+            split["category_id"] = str(transaction.category_id)
+
+        response = await self._request(
+            "post",
+            f"{self.base_url}/api/v1/transactions",
+            json={
+                "apply_rules": apply_rules,
+                "fire_webhooks": fire_webhooks,
+                "error_if_duplicate_hash": error_if_duplicate_hash,
+                "transactions": [split],
+            },
+        )
+        return validate_response_single_tx(response)
 
     async def get_transaction(self, transaction_id: int) -> SimplifiedTx:
         """Fetch one single-split transaction by Firefly III group ID.

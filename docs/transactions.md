@@ -62,6 +62,36 @@ For counts of mapped, multipart, and invalid transaction groups, use
 `FetchTransactionsStats` value.
 
 
+## Creating a transaction
+
+Use the IDs of existing Firefly III accounts. This example records a
+single withdrawal from an asset account to an expense account.
+
+```python
+from datetime import date
+from decimal import Decimal
+
+from ff_iii_luciferin.api import TransactionCreate
+from ff_iii_luciferin.domain.models import TxType
+
+created = await client.create_transaction(
+    TransactionCreate(
+        type=TxType.WITHDRAWAL,
+        date=date(2026, 12, 1),
+        amount=Decimal("12.34"),
+        description="Groceries",
+        source_id=12,
+        destination_id=34,
+        currency_code="PLN",
+        external_id="bank:record-123",
+    )
+)
+```
+
+The method returns a `SimplifiedTx` with its assigned group ID. Rules and
+webhooks are opt-in. Firefly III duplicate-hash checking is enabled by
+default. After a timeout, look for the transaction before retrying.
+
 ## Reconciliation state
 
 `SimplifiedTx.reconciled` preserves Firefly III's split reconciliation flag:
