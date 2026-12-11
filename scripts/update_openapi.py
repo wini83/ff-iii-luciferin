@@ -69,11 +69,11 @@ def newest_published_spec(
             break
         version_text = ".".join(map(str, version))
         # Older branches used filenames without the leading 'v'.
-        names = [f"firefly-iii-{tag}-v1.yaml"]
-        if tag.startswith("v"):
-            names.append(f"firefly-iii-{version_text}-v1.yaml")
-        for name in names:
-            url = f"{API_DOCS_RAW_URL}/{tag}/dist/{name}"
+        alternate_tag = version_text if tag.startswith("v") else f"v{version_text}"
+        names = [f"firefly-iii-{ref}-v1.yaml" for ref in (tag, alternate_tag)]
+        locations = [(ref, name) for ref in (tag, "main") for name in names]
+        for ref, name in locations:
+            url = f"{API_DOCS_RAW_URL}/{ref}/dist/{name}"
             try:
                 with urllib.request.urlopen(request(url), timeout=60) as response:
                     content = response.read()
@@ -104,6 +104,13 @@ def set_output(name: str, value: str) -> None:
         with Path(output_file).open("a", encoding="utf-8") as output:
             output.write(f"{name}={value}\n")
     sys.stdout.write(f"{name}={value}\n")
+
+
+def summarize(message: str) -> None:
+    if summary_file := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with Path(summary_file).open("a", encoding="utf-8") as summary:
+            summary.write(f"{message}\n")
+    sys.stdout.write(f"{message}\n")
 
 
 def save_spec(content: bytes, destination: Path) -> None:
@@ -167,6 +174,11 @@ def main() -> int:
     local_version = current_local_version()
     upstream = newest_published_spec(local_version)
     if upstream is None:
+        version_text = ".".join(map(str, local_version)) if local_version else None
+        message = "No newer stable Firefly III OpenAPI v1 specification is published."
+        if version_text:
+            message += f" Keeping the bundled specification at {version_text}."
+        summarize(message)
         set_output("changed", "false")
         return 0
     upstream_version, upstream_name, content = upstream
@@ -180,6 +192,7 @@ def main() -> int:
     set_output("changed", "true")
     set_output("version", version_text)
     set_output("spec", str(destination))
+    summarize(f"Downloaded the Firefly III {version_text} OpenAPI v1 specification.")
     return 0
 
 

@@ -17,6 +17,7 @@ from ff_iii_luciferin.api import (
     FireflyClient,
     SimplifiedAccount,
     SystemInfo,
+    TransactionCreate,
 )
 from ff_iii_luciferin.api.transaction_update import TransactionUpdate
 from ff_iii_luciferin.domain.models import (
@@ -520,6 +521,159 @@ def test_fetch_categories(mock_request: MagicMock) -> None:
         "Category 2",
         "Category 3",
     ]
+
+
+@patch(
+    "ff_iii_luciferin.api.client.httpx.AsyncClient.request",
+    new_callable=AsyncMock,
+)
+def test_create_transaction_posts_single_split(mock_request: MagicMock) -> None:
+    split = {**_transaction_split_payload("Lunch"), "external_id": "bank:record-1"}
+    mock_request.return_value = MockResponse(_transaction_single_response("753", split))
+
+    async def run() -> SimplifiedTx:
+        client = FireflyClient(BASE_URL, TOKEN)
+        try:
+            return await client.create_transaction(
+                TransactionCreate(
+                    type=TxType.WITHDRAWAL,
+                    date=date(2026, 1, 15),
+                    amount=Decimal("10.50"),
+                    description="Lunch",
+                    source_id=17,
+                    destination_id=19,
+                    currency_code="EUR",
+                    category_id=4,
+                    notes="Receipt",
+                    tags=["imported"],
+                    external_id="bank:record-1",
+                )
+            )
+        finally:
+            await client.close()
+
+    result = asyncio.run(run())
+    assert result.id == 753
+    assert result.external_id == "bank:record-1"
+    mock_request.assert_awaited_once_with(
+        "post",
+        f"{BASE_URL}/api/v1/transactions",
+        json={
+            "apply_rules": False,
+            "fire_webhooks": False,
+            "error_if_duplicate_hash": True,
+            "transactions": [
+                {
+                    "type": "withdrawal",
+                    "date": "2026-01-15T00:00:00+00:00",
+                    "amount": "10.50",
+                    "description": "Lunch",
+                    "source_id": "17",
+                    "destination_id": "19",
+                    "currency_code": "EUR",
+                    "category_id": "4",
+                    "notes": "Receipt",
+                    "tags": ["imported"],
+                    "external_id": "bank:record-1",
+                }
+            ],
+        },
+    )
+
+
+@pytest.mark.parametrize("kind", [TxType.DEPOSIT, TxType.TRANSFER])
+@patch("ff_iii_luciferin.api.client.httpx.AsyncClient.request", new_callable=AsyncMock)
+def test_create_minimal_transaction(mock_request: MagicMock, kind: TxType) -> None:
+    timestamp = "2026-03-29T00:15:00+01:00"
+    split = _transaction_split_payload("Payment", date=timestamp, amount="100")
+    split["type"] = kind.value
+    mock_request.return_value = MockResponse(_transaction_single_response("753", split))
+
+    async def run() -> SimplifiedTx:
+        client = FireflyClient(BASE_URL, TOKEN)
+        try:
+            return await client.create_transaction(
+                TransactionCreate(
+                    kind,
+                    datetime.fromisoformat(timestamp),
+                    Decimal("1E+2"),
+                    "Payment",
+                    1,
+                    2,
+                ),
+                apply_rules=True,
+                fire_webhooks=True,
+                error_if_duplicate_hash=False,
+            )
+        finally:
+            await client.close()
+
+    result = asyncio.run(run())
+    assert result.type == kind
+    assert result.date == date(2026, 3, 29)
+    assert result.amount == Decimal("100")
+    mock_request.assert_awaited_once_with(
+        "post",
+        f"{BASE_URL}/api/v1/transactions",
+        json={
+            "apply_rules": True,
+            "fire_webhooks": True,
+            "error_if_duplicate_hash": False,
+            "transactions": [
+                {
+                    "type": kind.value,
+                    "date": timestamp,
+                    "amount": "100",
+                    "description": "Payment",
+                    "source_id": "1",
+                    "destination_id": "2",
+                }
+            ],
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        ({"amount": Decimal(value)}, "finite and positive")
+        for value in ("0", "-1", "NaN", "Infinity")
+    ]
+    + [
+        ({"description": "  "}, "description is required"),
+        ({"source_id": 0}, "positive integers"),
+        ({"destination_id": -1}, "positive integers"),
+        ({"source_id": True}, "positive integers"),
+        ({"destination_id": 17}, "must be different"),
+        ({"category_id": 0}, "category ID"),
+        ({"category_id": -1}, "category ID"),
+        ({"category_id": True}, "category ID"),
+        ({"date": datetime(2026, 1, 15, 12)}, "timezone"),
+    ],
+)
+@patch("ff_iii_luciferin.api.client.httpx.AsyncClient.request", new_callable=AsyncMock)
+def test_create_transaction_rejects_invalid_fields(
+    mock_request: MagicMock, fields: dict[str, Any], message: str
+) -> None:
+    values: dict[str, Any] = {
+        "type": TxType.DEPOSIT,
+        "date": date(2026, 1, 15),
+        "amount": Decimal("12.34"),
+        "description": "Refund",
+        "source_id": 17,
+        "destination_id": 19,
+    }
+
+    async def run() -> None:
+        client = FireflyClient(BASE_URL, TOKEN)
+        try:
+            with pytest.raises(ValueError, match=message):
+                await client.create_transaction(TransactionCreate(**(values | fields)))
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+    mock_request.assert_not_awaited()
 
 
 @patch(
@@ -1040,3 +1194,69 @@ def test_update_rejects_unsupported_current_transaction_before_put(
     with pytest.raises(FireflyAPIError):
         asyncio.run(run())
     mock_request.assert_awaited_once_with("get", f"{BASE_URL}/api/v1/transactions/123")
+
+
+@pytest.mark.parametrize(
+    ("outcome", "message"),
+    [
+        (httpx.ReadTimeout("timeout"), "timed out"),
+        (MockResponse({}), "Invalid response schema for transaction"),
+        *[
+            (
+                MockResponse(
+                    _transaction_single_response(
+                        group_id, _transaction_split_payload("Lunch", amount=amount)
+                    )
+                ),
+                "could not be mapped",
+            )
+            for group_id, amount in [
+                ("bad", "10"),
+                ("0", "10"),
+                ("-1", "10"),
+                ("753", "NaN"),
+                ("753", "Infinity"),
+                ("753", "-Infinity"),
+            ]
+        ],
+        (
+            MockResponse(
+                {
+                    "data": _transaction_read_payload(
+                        "753",
+                        [
+                            _transaction_split_payload("A"),
+                            _transaction_split_payload("B"),
+                        ],
+                    )
+                }
+            ),
+            "multipart",
+        ),
+    ],
+)
+@patch("ff_iii_luciferin.api.client.httpx.AsyncClient.request", new_callable=AsyncMock)
+def test_create_transaction_does_not_retry_uncertain_write(
+    mock_request: MagicMock, outcome: object, message: str
+) -> None:
+    mock_request.side_effect = [outcome]
+
+    async def run() -> None:
+        client = FireflyClient(BASE_URL, TOKEN)
+        try:
+            with pytest.raises(FireflyAPIError, match=message):
+                await client.create_transaction(
+                    TransactionCreate(
+                        TxType.WITHDRAWAL,
+                        date(2026, 1, 15),
+                        Decimal("10"),
+                        "Lunch",
+                        1,
+                        2,
+                    )
+                )
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+    mock_request.assert_awaited_once()

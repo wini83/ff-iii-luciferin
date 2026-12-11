@@ -13,4 +13,6 @@ For skipped multipart groups and matching behavior, see
 
 ::: ff_iii_luciferin.api.TransactionUpdate
 
+::: ff_iii_luciferin.api.TransactionCreate
+
 ::: ff_iii_luciferin.api.FireflyAPIError

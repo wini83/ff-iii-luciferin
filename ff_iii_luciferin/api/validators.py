@@ -44,23 +44,20 @@ def validate_response_about(response: Any) -> SystemInfo:
     )
 
 
-def validate_response_single_tx(response: Any, transaction_id: int) -> SimplifiedTx:
+def validate_response_single_tx(
+    response: Any, transaction_id: int | None = None
+) -> SimplifiedTx:
+    label = "transaction" if transaction_id is None else f"transaction {transaction_id}"
     try:
         dto = TransactionSingle.model_validate(response)
     except ValidationError as exc:
-        raise FireflyAPIError(
-            f"Invalid response schema for transaction {transaction_id}"
-        ) from exc
+        raise FireflyAPIError(f"Invalid response schema for {label}") from exc
     map_result = map_transaction(dto.data)
     if isinstance(map_result.tx, SimplifiedTx):
         return map_result.tx
     if map_result.reason == "multipart":
-        raise FireflyAPIError(
-            f"Transaction {transaction_id} is multipart and not supported"
-        )
-    raise FireflyAPIError(
-        f"Transaction {transaction_id} could not be mapped (invalid DTO)"
-    )
+        raise FireflyAPIError(f"{label.capitalize()} is multipart and not supported")
+    raise FireflyAPIError(f"{label.capitalize()} could not be mapped (invalid DTO)")
 
 
 def validate_response_transaction_array(response: Any) -> TransactionArray:
