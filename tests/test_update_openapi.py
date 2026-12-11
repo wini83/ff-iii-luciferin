@@ -2,6 +2,7 @@ import io
 import urllib.error
 import urllib.request
 from email.message import Message
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -165,3 +166,39 @@ def test_fixes_release_notes_path_parameter(trailing_endpoint: bytes) -> None:
 def test_rejects_unexpected_release_notes_parameter(content: bytes) -> None:
     with pytest.raises(RuntimeError, match="release notes"):
         update_openapi.patch_known_upstream_issues((6, 7, 8), content)
+
+
+@pytest.mark.parametrize("published", [False, True])
+def test_updater_reports_spec_to_workflow(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, published: bool
+) -> None:
+    specs = tmp_path / "openapi"
+    specs.mkdir()
+    original = specs / "firefly-iii-v6.7.8-v1.yaml"
+    original.write_bytes(b"old")
+    output = tmp_path / "output"
+    summary = tmp_path / "summary"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.setattr(update_openapi, "OPENAPI_DIR", specs)
+    name = "firefly-iii-v6.7.9-v1.yaml"
+    content = b"openapi: 3.0.0\n"
+    upstream = ((6, 7, 9), name, content) if published else None
+    with patch.object(
+        update_openapi, "newest_published_spec", return_value=upstream
+    ) as find:
+        assert update_openapi.main() == 0
+    find.assert_called_once_with((6, 7, 8))
+    if published:
+        assert output.read_text().splitlines() == [
+            "changed=true",
+            "version=6.7.9",
+            f"spec={specs / name}",
+        ]
+        assert "6.7.9" in summary.read_text()
+        assert (specs / name).read_bytes() == content
+        assert not original.exists()
+    else:
+        assert output.read_text().splitlines() == ["changed=false"]
+        assert "6.7.8" in summary.read_text()
+        assert original.read_bytes() == b"old"
