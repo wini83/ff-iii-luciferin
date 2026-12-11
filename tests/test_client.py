@@ -645,6 +645,9 @@ def test_create_minimal_transaction(mock_request: MagicMock, kind: TxType) -> No
         ({"destination_id": -1}, "positive integers"),
         ({"source_id": True}, "positive integers"),
         ({"destination_id": 17}, "must be different"),
+        ({"category_id": 0}, "category ID"),
+        ({"category_id": -1}, "category ID"),
+        ({"category_id": True}, "category ID"),
         ({"date": datetime(2026, 1, 15, 12)}, "timezone"),
     ],
 )
@@ -1198,12 +1201,24 @@ def test_update_rejects_unsupported_current_transaction_before_put(
     [
         (httpx.ReadTimeout("timeout"), "timed out"),
         (MockResponse({}), "Invalid response schema for transaction"),
-        (
-            MockResponse(
-                _transaction_single_response("bad", _transaction_split_payload("Lunch"))
-            ),
-            "could not be mapped",
-        ),
+        *[
+            (
+                MockResponse(
+                    _transaction_single_response(
+                        group_id, _transaction_split_payload("Lunch", amount=amount)
+                    )
+                ),
+                "could not be mapped",
+            )
+            for group_id, amount in [
+                ("bad", "10"),
+                ("0", "10"),
+                ("-1", "10"),
+                ("753", "NaN"),
+                ("753", "Infinity"),
+                ("753", "-Infinity"),
+            ]
+        ],
         (
             MockResponse(
                 {

@@ -391,6 +391,10 @@ class FireflyClient:
             raise ValueError("Transaction account IDs must be positive integers.")
         if transaction.source_id == transaction.destination_id:
             raise ValueError("Transaction accounts must be different.")
+        if transaction.category_id is not None and (
+            type(transaction.category_id) is not int or transaction.category_id <= 0
+        ):
+            raise ValueError("Transaction category ID must be a positive integer.")
 
         timestamp = transaction.date
         if not isinstance(timestamp, datetime):

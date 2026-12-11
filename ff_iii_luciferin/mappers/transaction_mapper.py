@@ -133,11 +133,11 @@ def map_transaction(tx: TransactionRead) -> TransactionMapResult:
         return TransactionMapResult(tx=None, reason="invalid")
 
     tx_id = parse_int(tx.id)
-    if tx_id is None:
+    if tx_id is None or tx_id <= 0:
         return TransactionMapResult(tx=None, reason="invalid")
 
     amount = parse_decimal(split.amount)
-    if amount is None:
+    if amount is None or not amount.is_finite():
         return TransactionMapResult(tx=None, reason="invalid")
 
     # --- type ---
