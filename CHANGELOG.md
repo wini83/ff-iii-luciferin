@@ -1,3 +1,9 @@
+## v1.6.0 (2026-12-11)
+
+### Feat
+
+- **api**: create transactions and improve OpenAPI update discovery (#119)
+
 ## v1.5.2 (2026-12-07)
 
 ### Fix

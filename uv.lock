@@ -447,7 +447,7 @@ wheels = [
 
 [[package]]
 name = "ff-iii-luciferin"
-version = "1.5.2"
+version = "1.6.0"
 source = { editable = "." }
 dependencies = [
     { name = "aenum" },
