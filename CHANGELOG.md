@@ -1,3 +1,9 @@
+## v1.6.1 (2026-12-24)
+
+### Fix
+
+- **deps**: bump aenum from 3.1.17 to 3.1.18 in the runtime group (#129)
+
 ## v1.6.0 (2026-12-11)
 
 ### Feat
