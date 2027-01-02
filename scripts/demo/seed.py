@@ -82,9 +82,10 @@ def main() -> None:
         for name in ("Demo checking", "Demo savings")
     }
 
+    # Some Firefly versions return no transactions when type is omitted.
     existing = {
         split.get("external_id")
-        for group in list_all("/api/v1/transactions")
+        for group in list_all("/api/v1/transactions", {"type": "all"})
         for split in group["attributes"]["transactions"]
     }
     today = datetime.now(UTC).date()
