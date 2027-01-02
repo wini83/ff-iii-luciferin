@@ -1048,6 +1048,44 @@ def test_iter_transactions_includes_start_end_params(
     assert params["end"] == "2025-01-03"
 
 
+@pytest.mark.parametrize("reject_date_only", [False, True])
+def test_iter_transactions_single_day_compatibility(reject_date_only: bool) -> None:
+    day = date(2025, 1, 15)
+    seen: list[dict[str, Any]] = []
+
+    async def request(method: str, url: str, **kwargs: Any) -> dict[str, Any]:
+        params = kwargs["params"].copy()
+        seen.append(params)
+        if reject_date_only and params["end"] == day.isoformat():
+            raise FireflyAPIError("Invalid date range", status_code=422)
+        if params["page"] == 1:
+            return _transaction_array_response(["123"], "next")
+        return _transaction_array_response([], None)
+
+    async def run() -> None:
+        client = FireflyClient(BASE_URL, TOKEN)
+        try:
+            with patch.object(client, "_request", side_effect=request):
+                async for _ in client._iter_transaction_map_results(
+                    start_date=day, end_date=day
+                ):
+                    pass
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+    assert all(params["start"] == day.isoformat() for params in seen)
+    expected_end = day.isoformat()
+    if reject_date_only:
+        assert len(seen) == 3
+        assert seen[0]["end"] == expected_end
+        expected_end += "T23:59:59"
+    else:
+        assert len(seen) == 2
+    assert [params["end"] for params in seen[-2:]] == [expected_end] * 2
+    assert [params["page"] for params in seen[-2:]] == [1, 2]
+
+
 def test_fetch_categories_uses_links_when_pagination_missing() -> None:
     category_1 = SimpleNamespace(id="1", attributes=SimpleNamespace(name="Cat 1"))
     category_2 = SimpleNamespace(id="2", attributes=SimpleNamespace(name="Cat 2"))
