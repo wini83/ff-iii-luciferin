@@ -1,3 +1,10 @@
+## v1.6.1 (2027-01-02)
+
+### Fix
+
+- restore CI and Firefly API compatibility (#134)
+- **deps**: bump aenum from 3.1.17 to 3.1.18 in the runtime group (#129)
+
 ## v1.6.0 (2026-12-11)
 
 ### Feat
