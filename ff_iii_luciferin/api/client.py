@@ -153,7 +153,20 @@ class FireflyClient:
             logger.info(
                 "Fetching Firefly transactions: page=%s, page_size=%s", page, page_size
             )
-            response = await self._request("get", url, params=params)
+            try:
+                response = await self._request("get", url, params=params)
+            except FireflyAPIError as exc:
+                if (
+                    exc.status_code != 422
+                    or page != 1
+                    or start_date is None
+                    or start_date != end_date
+                ):
+                    raise
+                # Newer Firefly versions require the end to be strictly later
+                # than the start, even for an inclusive single-day query.
+                params = {**params, "end": f"{start_date.isoformat()}T23:59:59"}
+                response = await self._request("get", url, params=params)
             data = validate_response_transaction_array(response)
 
             for tx_dto in data.data:
