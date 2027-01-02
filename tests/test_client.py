@@ -1086,6 +1086,69 @@ def test_iter_transactions_single_day_compatibility(reject_date_only: bool) -> N
     assert [params["page"] for params in seen[-2:]] == [1, 2]
 
 
+@pytest.mark.parametrize(
+    ("status_code", "start_date", "end_date", "fail_page"),
+    [
+        pytest.param(500, date(2025, 1, 15), date(2025, 1, 15), 1, id="server-error"),
+        pytest.param(422, None, None, 1, id="no-date-range"),
+        pytest.param(422, date(2025, 1, 15), date(2025, 1, 16), 1, id="multi-day"),
+        pytest.param(422, date(2025, 1, 15), date(2025, 1, 15), 2, id="later-page"),
+    ],
+)
+def test_iter_transactions_does_not_retry_unrelated_errors(
+    status_code: int,
+    start_date: date | None,
+    end_date: date | None,
+    fail_page: int,
+) -> None:
+    error = FireflyAPIError("Request rejected", status_code=status_code)
+    responses = (
+        [error]
+        if fail_page == 1
+        else [_transaction_array_response(["123"], "next"), error]
+    )
+    request = AsyncMock(side_effect=responses)
+
+    async def run() -> None:
+        client = FireflyClient(BASE_URL, TOKEN)
+        try:
+            with (
+                patch.object(client, "_request", request),
+                pytest.raises(FireflyAPIError) as exc_info,
+            ):
+                await client.fetch_transactions(
+                    start_date=start_date, end_date=end_date
+                )
+            assert exc_info.value is error
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+    assert request.await_count == fail_page
+
+
+def test_iter_transactions_single_day_retry_propagates_error() -> None:
+    day = date(2025, 1, 15)
+    first_error = FireflyAPIError("Invalid date range", status_code=422)
+    retry_error = FireflyAPIError("Still invalid", status_code=422)
+    request = AsyncMock(side_effect=[first_error, retry_error])
+
+    async def run() -> None:
+        client = FireflyClient(BASE_URL, TOKEN)
+        try:
+            with (
+                patch.object(client, "_request", request),
+                pytest.raises(FireflyAPIError) as exc_info,
+            ):
+                await client.fetch_transactions(start_date=day, end_date=day)
+            assert exc_info.value is retry_error
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+    assert request.await_count == 2
+
+
 def test_fetch_categories_uses_links_when_pagination_missing() -> None:
     category_1 = SimpleNamespace(id="1", attributes=SimpleNamespace(name="Cat 1"))
     category_2 = SimpleNamespace(id="2", attributes=SimpleNamespace(name="Cat 2"))
